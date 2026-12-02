@@ -20,9 +20,19 @@ const GEO_API_URL_TEMPLATE =
     config.geoApiUrlTemplate || 'http://ip-api.com/json/{ip}?fields=city,country,as';
 const servers = Array.isArray(config.servers) ? config.servers : [];
 
+function log(level, host, message, extra = '') {
+    const ts = new Date().toISOString();
+    const suffix = extra ? ` | ${extra}` : '';
+    const line = `[${ts}] [${level}] [${host}] ${message}${suffix}`;
+    if (level === 'ERROR') {
+        console.error(line);
+    } else {
+        console.log(line);
+    }
+}
+
 app.use(express.static('public'));
 
-// Serve index.html from the project root so "/" works out of the box
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
 });
@@ -48,6 +58,7 @@ async function resolveGeo(host) {
         const records = await dns.resolve4(host);
         const ip = records[0];
         metrics[host].ip = ip;
+        log('INFO', host, `Resolved A record -> ${ip}`);
 
         const geoUrl = GEO_API_URL_TEMPLATE.replace('{ip}', encodeURIComponent(ip));
         const res = await fetch(geoUrl);
@@ -60,7 +71,7 @@ async function resolveGeo(host) {
             metrics[host].asn = 'Unknown ASN';
         }
     } catch (err) {
-        console.error(`Lookup failed for ${host}: ${err.message}`);
+        log('ERROR', host, `Geo/DNS lookup failed: ${err.message}`);
         if (metrics[host].ip === 'Resolving...') {
             metrics[host].ip = 'DNS Error';
         }
@@ -74,11 +85,22 @@ function pollServer(host) {
     metrics[host].status = 'polling';
     metrics[host].reportedHost = 'Polling...';
 
+    log('INFO', host, `Starting poll (TCP ${host}:${IRC_PORT}, timeout ${RESPONSE_TIMEOUT_MS}ms)`);
+
     const socket = new net.Socket();
     let buffer = '';
     let pingStart = 0;
+    let registered = false;
     let responded = false;
     let settled = false;
+
+    const sendPingAndLusers = () => {
+        if (settled || pingStart > 0) return;
+        pingStart = Date.now();
+        log('INFO', host, `Sending PING :${pingStart} and LUSERS`);
+        socket.write(`PING :${pingStart}\r\n`);
+        socket.write('LUSERS\r\n');
+    };
 
     const cleanup = () => {
         clearTimeout(responseTimer);
@@ -91,6 +113,7 @@ function pollServer(host) {
     const markUnreachable = reason => {
         if (settled) return;
         settled = true;
+        log('ERROR', host, `Marked unreachable: ${reason}`);
         cleanup();
         metrics[host].status = 'unreachable';
         metrics[host].reportedHost = reason || 'Unreachable';
@@ -99,19 +122,16 @@ function pollServer(host) {
 
     const responseTimer = setTimeout(() => {
         if (!responded) {
-            markUnreachable('No response within timeout');
+            markUnreachable(`No PONG within ${RESPONSE_TIMEOUT_MS}ms (registered=${registered})`);
         }
     }, RESPONSE_TIMEOUT_MS);
 
     socket.connect(IRC_PORT, host, () => {
         if (settled) return;
         const nick = `${NICK_PREFIX}${Math.floor(Math.random() * 10000)}`;
+        log('INFO', host, `TCP connected; sending NICK ${nick} & USER`);
         socket.write(`NICK ${nick}\r\n`);
         socket.write(`USER ${nick} 0 * :${REALNAME}\r\n`);
-
-        pingStart = Date.now();
-        socket.write(`PING :${pingStart}\r\n`);
-        socket.write('LUSERS\r\n');
     });
 
     socket.on('data', chunk => {
@@ -122,24 +142,33 @@ function pollServer(host) {
 
         for (const line of lines) {
             if (!line) continue;
+            log('DEBUG', host, `<< ${line}`);
 
+            // Respond to server registration PING (e.g. PING :12345678)
             if (line.startsWith('PING ')) {
-                socket.write(line.replace(/^PING\s+/, 'PONG ') + '\r\n');
+                const pongReply = line.replace(/^PING\s+/, 'PONG ');
+                log('INFO', host, `Replying to server PING -> ${pongReply}`);
+                socket.write(`${pongReply}\r\n`);
             }
 
-            const prefixMatch = line.match(/^:([^\s]+)\s+(?:001|002|003|004|251|255)/);
+            // Capture server hostname from numeric replies
+            const prefixMatch = line.match(/^:([^\s]+)\s+\d{3}\b/);
             if (prefixMatch && prefixMatch[1]) {
                 metrics[host].reportedHost = prefixMatch[1];
             }
 
-            if (line.match(/\bPONG\b/) && pingStart > 0) {
-                responded = true;
-                settled = true;
-                metrics[host].latency = Date.now() - pingStart;
-                metrics[host].status = 'reachable';
-                pingStart = 0;
-                cleanup();
-                return;
+            // 001 = RPL_WELCOME (IRC registration succeeded)
+            if (line.includes(' 001 ')) {
+                registered = true;
+                log('INFO', host, 'IRC registration complete (001)');
+                sendPingAndLusers();
+            }
+
+            // Handle ERR_NICKNAMEINUSE (433) by retrying with a new nick
+            if (line.includes(' 433 ')) {
+                const retryNick = `${NICK_PREFIX}${Math.floor(Math.random() * 10000)}`;
+                log('WARN', host, `Nick in use (433); retrying with ${retryNick}`);
+                socket.write(`NICK ${retryNick}\r\n`);
             }
 
             if (line.includes(' 251 ')) {
@@ -156,22 +185,36 @@ function pollServer(host) {
                     metrics[host].upstreamConnections = parseInt(match[2], 10);
                 }
             }
+
+            if (line.match(/\bPONG\b/) && pingStart > 0) {
+                responded = true;
+                settled = true;
+                const latency = Date.now() - pingStart;
+                metrics[host].latency = latency;
+                metrics[host].status = 'reachable';
+                log('INFO', host, `Poll succeeded: PONG received in ${latency}ms`);
+                socket.write('QUIT :Monitor check complete\r\n');
+                pingStart = 0;
+                cleanup();
+                return;
+            }
         }
     });
 
     socket.on('error', err => {
-        console.error(`IRC socket error for ${host}: ${err.message}`);
-        markUnreachable('Socket error');
+        log('ERROR', host, `Socket error (${err.code || 'ERR'}): ${err.message}`);
+        markUnreachable(`Socket error: ${err.code || err.message}`);
     });
 
     socket.on('close', () => {
-        if (!responded) {
-            markUnreachable('Connection closed before response');
+        if (!responded && !settled) {
+            markUnreachable('Connection closed before PONG');
         }
     });
 }
 
 function pollAllServers() {
+    log('INFO', 'SYSTEM', `Polling ${servers.length} configured servers`);
     servers.forEach(host => {
         pollServer(host);
     });
@@ -199,5 +242,5 @@ app.get('/api/metrics', (req, res) => {
 });
 
 app.listen(PORT, HOST, () => {
-    console.log(`Dashboard running on http://${HOST}:${PORT}`);
+    log('INFO', 'SYSTEM', `Dashboard listening on http://${HOST}:${PORT}`);
 });
