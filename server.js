@@ -190,24 +190,3 @@ app.get('/api/metrics', (req, res) => {
 app.listen(PORT, HOST, () => {
     console.log(`Dashboard running on http://${HOST}:${PORT}`);
 });
-```[cite: 2, 3, 6]
-
-### Key Changes and Why They Matter on Fly.io
-* **Explicit `GET /` route:** Serves `index.html` from the root directory so `/` loads the UI instead of returning `Cannot GET /`[cite: 3, 6].
-* **Fresh `new net.Socket()` per connection:** Avoids reusing a closed/errored socket object across reconnect loops[cite: 6].
-* **Line buffering (`buffer`):** IRC messages arrive in arbitrary TCP chunks; buffering incomplete trailing lines prevents splitting `251`/`255` or `PONG` lines mid-packet[cite: 6].
-* **Binding `0.0.0.0` on port `8080`:** Matches `EXPOSE 8080` in `Dockerfile` and ensures Fly Proxy can reach the Node server inside the container[cite: 2, 6].
-* **Optional hardening in `index.html`:** Escape text or guard against `undefined` fields if an IRC server omits `251`/`255` or `ip-api.com` is rate-limited (45 requests/minute on the free endpoint)[cite: 3, 6].
-
-### Matching `fly.toml` Settings
-Once you deploy with `fly launch --no-deploy`, make sure your `fly.toml` has:
-```toml
-[http_service]
-  internal_port = 8080
-  force_https = true
-  auto_stop_machines = "off"
-  auto_start_machines = true
-  min_machines_running = 1
-```[cite: 2]
-
-*(Verification: Run `node server.js` locally first and check `http://localhost:8080/` and `http://localhost:8080/api/metrics`, then deploy with `fly deploy --ha=false` and check `fly logs`.)*
