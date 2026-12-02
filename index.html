@@ -24,47 +24,71 @@
     </div>
 
     <script>
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         async function fetchMetrics() {
             try {
-                const res = await fetch('/api/metrics');
+                const res = await fetch('/api/metrics', { cache: 'no-store' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 const grid = document.getElementById('grid');
                 grid.innerHTML = '';
 
-                for (const [server, metrics] of Object.entries(data)) {
+                for (const [server, rawMetrics] of Object.entries(data)) {
+                    const metrics = rawMetrics || {};
+                    const status = metrics.status || 'disconnected';
+
                     let statusColor = 'text-yellow-500';
                     let statusDot = '<span class="flex w-3 h-3 bg-yellow-500 rounded-full"></span>';
-                    
-                    if (metrics.status === 'connected') {
+
+                    if (status === 'connected') {
                         statusColor = 'text-green-400';
                         statusDot = '<span class="flex w-3 h-3 bg-green-500 rounded-full shadow-[0_0_8px_rgba(34,197,94,0.8)]"></span>';
-                    } else if (metrics.status === 'error' || metrics.status === 'disconnected') {
+                    } else if (status === 'error' || status === 'disconnected') {
                         statusColor = 'text-red-400';
                         statusDot = '<span class="flex w-3 h-3 bg-red-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>';
                     }
 
                     let lastCheckedStr = 'Waiting...';
                     let nextCheckStr = '-';
-                    if (metrics.lastChecked) {
+                    if (typeof metrics.lastChecked === 'number') {
                         const lastTime = new Date(metrics.lastChecked);
                         lastCheckedStr = lastTime.toLocaleTimeString();
-                        
+
                         const msUntilNext = metrics.lastChecked + (15 * 60 * 1000) - Date.now();
                         const minsUntilNext = Math.max(0, Math.ceil(msUntilNext / 60000));
-                        nextCheckStr = minsUntilNext + ' min';
+                        nextCheckStr = `${minsUntilNext} min`;
                     }
 
-                    // Use reportedHost for the title if we have it, otherwise fallback to the DNS name
-                    const displayTitle = (metrics.reportedHost && metrics.reportedHost !== 'Connecting...') 
-                        ? metrics.reportedHost 
+                    const rawTitle = (metrics.reportedHost && metrics.reportedHost !== 'Connecting...')
+                        ? metrics.reportedHost
                         : server;
+
+                    const displayTitle = escapeHtml(rawTitle);
+                    const safeServer = escapeHtml(server);
+                    const location = escapeHtml(metrics.location ?? 'Fetching...');
+                    const ip = escapeHtml(metrics.ip ?? 'Resolving...');
+                    const asn = escapeHtml(metrics.asn ?? 'Fetching...');
+                    const localUsers = escapeHtml(metrics.localUsers ?? 0);
+                    const globalUsers = escapeHtml(metrics.globalUsers ?? 0);
+                    const upstreamConnections = escapeHtml(metrics.upstreamConnections ?? 0);
+                    const latencyHtml = typeof metrics.latency === 'number'
+                        ? `${escapeHtml(metrics.latency)} <span class="text-xs text-slate-400">ms</span>`
+                        : escapeHtml(metrics.latency ?? '-');
 
                     grid.innerHTML += `
                         <div class="card">
                             <div class="flex justify-between items-start mb-6">
                                 <div class="min-w-0 pr-4">
                                     <h2 class="text-lg font-bold text-white truncate" title="${displayTitle}">${displayTitle}</h2>
-                                    <div class="text-xs text-indigo-400 font-mono mt-0.5" title="Configured Hostname">${server}</div>
+                                    <div class="text-xs text-indigo-400 font-mono mt-0.5" title="Configured Hostname">${safeServer}</div>
                                 </div>
                                 <div class="pt-1.5">${statusDot}</div>
                             </div>
@@ -73,47 +97,47 @@
                                     <div class="flex justify-between items-start">
                                         <div>
                                             <div class="metric-label">Location</div>
-                                            <div class="metric-value text-sm">${metrics.location}</div>
-                                            <div class="text-xs text-slate-400 mt-1 font-mono">${metrics.ip}</div>
+                                            <div class="metric-value text-sm">${location}</div>
+                                            <div class="text-xs text-slate-400 mt-1 font-mono">${ip}</div>
                                         </div>
                                         <div class="text-right">
                                             <div class="metric-label">ASN</div>
-                                            <div class="text-sm font-semibold text-slate-300 w-32 truncate" title="${metrics.asn}">${metrics.asn}</div>
+                                            <div class="text-sm font-semibold text-slate-300 w-32 truncate" title="${asn}">${asn}</div>
                                         </div>
                                     </div>
                                 </div>
 
                                 <div>
                                     <div class="metric-label">Status</div>
-                                    <div class="metric-value text-sm capitalize ${statusColor}">${metrics.status}</div>
+                                    <div class="metric-value text-sm capitalize ${statusColor}">${escapeHtml(status)}</div>
                                 </div>
                                 <div>
                                     <div class="metric-label">Latency</div>
-                                    <div class="metric-value">${metrics.latency} <span class="text-xs text-slate-400">ms</span></div>
+                                    <div class="metric-value">${latencyHtml}</div>
                                 </div>
-                                
+
                                 <div>
                                     <div class="metric-label">Local Users</div>
-                                    <div class="metric-value">${metrics.localUsers}</div>
+                                    <div class="metric-value">${localUsers}</div>
                                 </div>
                                 <div>
                                     <div class="metric-label">Global Users</div>
-                                    <div class="metric-value">${metrics.globalUsers}</div>
+                                    <div class="metric-value">${globalUsers}</div>
                                 </div>
-                                
+
                                 <div>
                                     <div class="metric-label">Upstream Servers</div>
-                                    <div class="metric-value">${metrics.upstreamConnections}</div>
+                                    <div class="metric-value">${upstreamConnections}</div>
                                 </div>
                                 <div>
                                     <div class="metric-label">Last Checked</div>
-                                    <div class="metric-value text-sm">${lastCheckedStr}</div>
+                                    <div class="metric-value text-sm">${escapeHtml(lastCheckedStr)}</div>
                                 </div>
-                                
+
                                 <div class="col-span-2 pt-2 border-t border-slate-700/50">
                                     <div class="flex justify-between items-center">
                                         <span class="metric-label mb-0">Next Poll Check In</span>
-                                        <span class="metric-value text-indigo-400">${nextCheckStr}</span>
+                                        <span class="metric-value text-indigo-400">${escapeHtml(nextCheckStr)}</span>
                                     </div>
                                 </div>
                             </div>
@@ -121,13 +145,12 @@
                     `;
                 }
             } catch (error) {
-                console.error("Fetch error:", error);
+                console.error('Fetch error:', error);
             }
         }
-        
+
         setInterval(fetchMetrics, 2000);
         fetchMetrics();
     </script>
 </body>
 </html>
-
