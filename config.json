@@ -1,0 +1,20 @@
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "ircPort": 6667,
+  "nickPrefix": "MonBot",
+  "realname": "Monitoring Dashboard",
+  "pollIntervalMs": 900000,
+  "responseTimeoutMs": 30000,
+  "uiRefreshMs": 2000,
+  "geoApiUrlTemplate": "http://ip-api.com/json/{ip}?fields=city,country,as",
+  "servers": [
+    "cowabunga.iegmc.org",
+    "gadget.iegmc.org",
+    "skeletor.iegmc.org",
+    "launchpad.iegmc.org",
+    "tula.iegmc.org",
+    "ioz.iegmc.org",
+    "bloth.iegmc.org"
+  ]
+}
