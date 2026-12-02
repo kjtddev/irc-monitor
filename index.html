@@ -16,7 +16,7 @@
     <div class="max-w-7xl mx-auto">
         <header class="mb-10">
             <h1 class="text-3xl font-bold tracking-tight">IRC Network Status</h1>
-            <p class="text-sm text-slate-400 mt-2">Live 15-minute polling interval monitoring</p>
+            <p id="poll-subtitle" class="text-sm text-slate-400 mt-2">Live 15-minute polling interval monitoring</p>
         </header>
         <div id="grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <!-- Cards injected dynamically -->
@@ -24,6 +24,19 @@
     </div>
 
     <script>
+        let pollIntervalMs = 15 * 60 * 1000;
+        let uiRefreshMs = 2000;
+
+        const NON_HOST_MESSAGES = new Set([
+            'Connecting...',
+            'Waiting for poll...',
+            'Polling...',
+            'Unreachable',
+            'No response within timeout',
+            'Socket error',
+            'Connection closed before response'
+        ]);
+
         function escapeHtml(value) {
             return String(value ?? '')
                 .replace(/&/g, '&amp;')
@@ -31,6 +44,25 @@
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+        }
+
+        async function loadConfig() {
+            try {
+                const res = await fetch('/api/config', { cache: 'no-store' });
+                if (!res.ok) return;
+                const cfg = await res.json();
+                if (typeof cfg.pollIntervalMs === 'number' && cfg.pollIntervalMs > 0) {
+                    pollIntervalMs = cfg.pollIntervalMs;
+                    const mins = Math.round(pollIntervalMs / 60000);
+                    document.getElementById('poll-subtitle').textContent =
+                        `Live ${mins}-minute polling interval monitoring`;
+                }
+                if (typeof cfg.uiRefreshMs === 'number' && cfg.uiRefreshMs >= 500) {
+                    uiRefreshMs = cfg.uiRefreshMs;
+                }
+            } catch (err) {
+                console.error('Config fetch error:', err);
+            }
         }
 
         async function fetchMetrics() {
@@ -43,17 +75,20 @@
 
                 for (const [server, rawMetrics] of Object.entries(data)) {
                     const metrics = rawMetrics || {};
-                    const status = metrics.status || 'disconnected';
+                    const status = metrics.status || 'pending';
 
                     let statusColor = 'text-yellow-500';
                     let statusDot = '<span class="flex w-3 h-3 bg-yellow-500 rounded-full"></span>';
 
-                    if (status === 'connected') {
+                    if (status === 'reachable') {
                         statusColor = 'text-green-400';
                         statusDot = '<span class="flex w-3 h-3 bg-green-500 rounded-full shadow-[0_0_8px_rgba(34,197,94,0.8)]"></span>';
-                    } else if (status === 'error' || status === 'disconnected') {
+                    } else if (status === 'unreachable') {
                         statusColor = 'text-red-400';
                         statusDot = '<span class="flex w-3 h-3 bg-red-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>';
+                    } else if (status === 'polling') {
+                        statusColor = 'text-amber-400';
+                        statusDot = '<span class="flex w-3 h-3 bg-amber-400 rounded-full animate-ping"></span>';
                     }
 
                     let lastCheckedStr = 'Waiting...';
@@ -62,14 +97,18 @@
                         const lastTime = new Date(metrics.lastChecked);
                         lastCheckedStr = lastTime.toLocaleTimeString();
 
-                        const msUntilNext = metrics.lastChecked + (15 * 60 * 1000) - Date.now();
+                        const msUntilNext = metrics.lastChecked + pollIntervalMs - Date.now();
                         const minsUntilNext = Math.max(0, Math.ceil(msUntilNext / 60000));
                         nextCheckStr = `${minsUntilNext} min`;
                     }
 
-                    const rawTitle = (metrics.reportedHost && metrics.reportedHost !== 'Connecting...')
-                        ? metrics.reportedHost
-                        : server;
+                    const hasReportedHost =
+                        metrics.reportedHost && !NON_HOST_MESSAGES.has(metrics.reportedHost);
+                    const rawTitle = hasReportedHost ? metrics.reportedHost : server;
+                    const statusReason =
+                        status === 'unreachable' && metrics.reportedHost && !hasReportedHost
+                            ? ` (${metrics.reportedHost})`
+                            : '';
 
                     const displayTitle = escapeHtml(rawTitle);
                     const safeServer = escapeHtml(server);
@@ -109,7 +148,7 @@
 
                                 <div>
                                     <div class="metric-label">Status</div>
-                                    <div class="metric-value text-sm capitalize ${statusColor}">${escapeHtml(status)}</div>
+                                    <div class="metric-value text-sm capitalize ${statusColor}" title="${escapeHtml(status + statusReason)}">${escapeHtml(status)}</div>
                                 </div>
                                 <div>
                                     <div class="metric-label">Latency</div>
@@ -149,8 +188,11 @@
             }
         }
 
-        setInterval(fetchMetrics, 2000);
-        fetchMetrics();
+        (async () => {
+            await loadConfig();
+            await fetchMetrics();
+            setInterval(fetchMetrics, uiRefreshMs);
+        })();
     </script>
 </body>
 </html>
