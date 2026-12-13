@@ -5,7 +5,7 @@
   "nickPrefix": "MonBot",
   "realname": "Monitoring Dashboard",
   "pollIntervalMs": 900000,
-  "responseTimeoutMs": 30000,
+  "responseTimeoutMs": 60000,
   "uiRefreshMs": 2000,
   "geoApiUrlTemplate": "http://ip-api.com/json/{ip}?fields=city,country,as",
   "servers": [
