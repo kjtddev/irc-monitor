@@ -4,7 +4,7 @@
 #
 
 app = 'kjtdnet-iegmc-ircmonitor'
-primary_region = 'ewr'
+primary_region = 'iad'
 
 [build]
 [http_service]
