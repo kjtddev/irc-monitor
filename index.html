@@ -55,7 +55,7 @@
                     pollIntervalMs = cfg.pollIntervalMs;
                     const mins = Math.round(pollIntervalMs / 60000);
                     document.getElementById('poll-subtitle').textContent =
-                        `Live ${mins}-minute polling interval monitoring`;
+                        `Live ${mins} minute polling interval monitoring`;
                 }
                 if (typeof cfg.uiRefreshMs === 'number' && cfg.uiRefreshMs >= 500) {
                     uiRefreshMs = cfg.uiRefreshMs;
